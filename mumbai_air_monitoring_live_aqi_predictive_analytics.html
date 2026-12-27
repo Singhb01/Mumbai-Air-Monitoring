@@ -1,0 +1,1790 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mumbai Air Monitoring — Live AQI &amp; Predictive Monitor (Colaba to Dahanu)</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Leaflet.js Interactive Corridor Map -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            slate: {
+              850: '#141d2f',
+              925: '#0a0f1c',
+              950: '#060a14',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.5); }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.25); }
+    }
+    .animate-live-dot { animation: livePulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.25);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      margin-top: -5px;
+      background-color: #38bdf8;
+      height: 16px;
+      width: 16px;
+      border-radius: 9999px;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+
+    .leaflet-container { font-family: 'Inter', sans-serif !important; z-index: 10; background: #0a0f1c; }
+    .leaflet-popup-content-wrapper { border-radius: 12px !important; background: #0f172a !important; color: #f8fafc !important; border: 1px solid #1e293b; }
+    .leaflet-popup-tip { background: #0f172a !important; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans antialiased transition-colors duration-200 min-h-screen flex flex-col">
+
+  <!-- Toast Notification Banner -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ========================================================================== -->
+  <!-- MANUAL COORDINATE FALLBACK MODAL (ONLY IF BROWSER GPS IS BLOCKED)          -->
+  <!-- ========================================================================== -->
+  <div id="coords-modal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5 shadow-2xl">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-base font-bold flex items-center gap-2">
+          <i data-lucide="crosshair" class="w-4 h-4 text-sky-500"></i>
+          <span>Measure Exact Coordinates</span>
+        </h3>
+        <button id="close-coords-modal" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">
+        Enter any latitude &amp; longitude across Mumbai, Vasai-Virar, Palghar, or Dahanu to stream live AQI telemetry:
+      </p>
+      <div class="grid grid-cols-2 gap-3 mb-4">
+        <div>
+          <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Latitude (°N)</label>
+          <input type="number" step="0.0001" id="manual-lat-input" value="19.0843" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm font-mono" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold uppercase text-slate-400 mb-1">Longitude (°E)</label>
+          <input type="number" step="0.0001" id="manual-lon-input" value="72.8360" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm font-mono" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="cancel-coords-modal" class="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-200 dark:bg-slate-800">Cancel</button>
+        <button id="apply-manual-coords" class="px-4 py-2 rounded-xl text-xs font-semibold bg-sky-500 text-white hover:bg-sky-600">Measure Location</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================== -->
+  <!-- TOP NAVIGATION COMMAND HEADER (ZERO-CONFIG 4 LIVE APIS CONNECTED)          -->
+  <!-- ========================================================================== -->
+  <header class="sticky top-0 z-40 bg-white/90 dark:bg-slate-925/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Brand Title -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-sky-500/25">
+          <i data-lucide="wind" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight">Mumbai Air Monitoring</h1>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-live-dot"></span>
+              COLABA → DAHANU LIVE
+            </span>
+          </div>
+          <p id="last-updated-text" class="text-xs text-slate-500 dark:text-slate-400">Connecting to live atmospheric &amp; ground sensors...</p>
+        </div>
+      </div>
+
+      <!-- Right Controls: Mumbai Real Map, Scale Switcher, Refresh, Theme -->
+      <div class="flex items-center gap-2 sm:gap-2.5 flex-wrap">
+        <!-- Mumbai Real Map Quick-Jump Button -->
+        <button id="btn-mumbai-real-map" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-400 border border-sky-500/30 transition" title="Jump to Mumbai Real Interactive Map">
+          <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+          <span>Mumbai Real Map</span>
+        </button>
+
+        <!-- AQI Standard Switcher (India CPCB vs US EPA) -->
+        <div class="inline-flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
+          <button id="btn-scale-cpcb" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-sky-500 text-white shadow-sm">
+            India CPCB
+          </button>
+          <button id="btn-scale-us" class="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition">
+            US AQI
+          </button>
+        </div>
+
+        <!-- Refresh Telemetry -->
+        <button id="btn-refresh" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 transition" title="Refresh Live Data">
+          <i data-lucide="refresh-cw" id="refresh-icon" class="w-4 h-4 text-slate-600 dark:text-slate-300"></i>
+        </button>
+
+        <!-- Theme Toggle -->
+        <button id="btn-theme" class="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 transition" title="Toggle Dark/Light Mode">
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block text-amber-400"></i>
+          <i data-lucide="moon" class="w-4 h-4 block dark:hidden text-slate-700"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Collapsible Live API Telemetry & Raw JSON Inspector Drawer -->
+    <div id="api-inspector-drawer" class="hidden border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900/95">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-sky-500">Live Multi-API Data Fusion Architecture (Zero-Config REST Endpoints)</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Real-time concurrent telemetry streams powering Mumbai Air Monitoring</p>
+          </div>
+          <button id="btn-close-api-inspector" class="text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1">
+            <span>Hide Inspector</span>
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+
+        <!-- 4 Live API Latency & Health Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-slate-800 dark:text-slate-100">1. Open-Meteo CAMS AQ</span>
+              <span id="api-badge-cams" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-500">LIVE</span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono truncate">air-quality-api.open-meteo.com</p>
+            <p id="api-detail-cams" class="text-[11px] text-slate-500 dark:text-slate-300 mt-1">PM2.5, PM10, NO₂, SO₂, CO, O₃, AOD</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-slate-800 dark:text-slate-100">2. Open-Meteo Weather</span>
+              <span id="api-badge-wx" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-500">LIVE</span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono truncate">api.open-meteo.com/v1/forecast</p>
+            <p id="api-detail-wx" class="text-[11px] text-slate-500 dark:text-slate-300 mt-1">Temp, RH%, Wind Vector, Pressure</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-slate-800 dark:text-slate-100">3. WAQI / CPCB Station</span>
+              <span id="api-badge-waqi" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-sky-500/15 text-sky-500">SYNCED</span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono truncate">api.waqi.info/feed/geo</p>
+            <p id="api-detail-waqi" class="text-[11px] text-slate-500 dark:text-slate-300 mt-1">CPCB / SAFAR Ground Cross-Check</p>
+          </div>
+
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
+            <div class="flex items-center justify-between mb-1">
+              <span class="font-bold text-slate-800 dark:text-slate-100">4. Open-Meteo Geocoding</span>
+              <span id="api-badge-geo" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-500">READY</span>
+            </div>
+            <p class="text-[11px] text-slate-400 font-mono truncate">geocoding-api.open-meteo.com</p>
+            <p id="api-detail-geo" class="text-[11px] text-slate-500 dark:text-slate-300 mt-1">Street &amp; Village Coordinate Resolver</p>
+          </div>
+        </div>
+
+        <!-- Live JSON Payload Preview -->
+        <div class="p-3 rounded-xl bg-slate-950 text-emerald-400 border border-slate-800 font-mono text-[11px] max-h-44 overflow-auto">
+          <pre id="raw-json-content">{ "status": "streaming..." }</pre>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ========================================================================== -->
+  <!-- MAIN DASHBOARD BODY                                                        -->
+  <!-- ========================================================================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- SECTION 1: 75+ LOCALITY CORRIDOR SELECTOR + LIVE GEOCODING SEARCH + GPS -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+        <!-- Instant Search + Live Geocoding Lookup -->
+        <div class="lg:col-span-4 relative">
+          <label for="location-search" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            Search Any Area (Colaba to Dahanu or Street)
+          </label>
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input
+              type="text"
+              id="location-search"
+              autocomplete="off"
+              placeholder="Churchgate, Santacruz, Vasai, Virar, Boisar, Dahanu..."
+              class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 transition"
+            />
+          </div>
+          <div id="search-results-dropdown" class="hidden absolute left-0 right-0 mt-1.5 bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-700 rounded-xl shadow-2xl z-30 max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800"></div>
+        </div>
+
+        <!-- Corridor Zone Selector -->
+        <div class="sm:col-span-6 lg:col-span-3">
+          <label for="zone-select" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            1. Corridor Zone (75+ Areas)
+          </label>
+          <select id="zone-select" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-500 transition"></select>
+        </div>
+
+        <!-- Sub-Area Selector -->
+        <div class="sm:col-span-6 lg:col-span-3">
+          <label for="subarea-select" class="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+            2. Locality / Station
+          </label>
+          <select id="subarea-select" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-500 transition"></select>
+        </div>
+
+        <!-- GPS Location & Manual Coordinate Trigger -->
+        <div class="lg:col-span-2 flex gap-2">
+          <button id="btn-gps-location" class="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-sky-500 hover:bg-sky-600 active:scale-[0.99] text-white shadow-md shadow-sky-500/20 transition" title="Measure AQI at my exact GPS location">
+            <i data-lucide="locate-fixed" class="w-4 h-4"></i>
+            <span>Use My GPS</span>
+          </button>
+          <button id="btn-open-coords" class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-850 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition" title="Enter Custom Lat/Lon Coordinates">
+            <i data-lucide="crosshair" class="w-4 h-4 text-slate-600 dark:text-slate-300"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Zone Filter Pills -->
+      <div class="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-1.5 flex-wrap">
+        <span class="text-xs font-semibold text-slate-400 mr-1">Zone Filter:</span>
+        <button data-zone-filter="ALL" class="zone-pill px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500 text-white transition">All Zones (75)</button>
+        <button data-zone-filter="South Mumbai" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">South Mumbai</button>
+        <button data-zone-filter="Bandra – Khar – Santacruz – Andheri" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Bandra–Santacruz–Andheri</button>
+        <button data-zone-filter="Western Suburbs North" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Western Suburbs North</button>
+        <button data-zone-filter="Mira-Bhayandar & Vasai-Virar" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Mira-Bhayandar &amp; Vasai-Virar</button>
+        <button data-zone-filter="Palghar – Boisar – Dahanu" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Palghar–Boisar–Dahanu</button>
+        <button data-zone-filter="Central & Harbour Hubs" class="zone-pill px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Central &amp; Harbour</button>
+      </div>
+
+      <!-- Horizontal Quick-Jump Corridor Strip -->
+      <div class="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-1">
+        <span class="text-xs font-semibold text-slate-400 mr-1 shrink-0">Quick Jump:</span>
+        <button data-quick-id="colaba" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Colaba</button>
+        <button data-quick-id="churchgate" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Churchgate</button>
+        <button data-quick-id="dadar-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Dadar</button>
+        <button data-quick-id="bandra-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Bandra W</button>
+        <button data-quick-id="bkc" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">BKC</button>
+        <button data-quick-id="khar-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Khar</button>
+        <button data-quick-id="santacruz-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Santacruz W</button>
+        <button data-quick-id="santacruz-east" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Santacruz E</button>
+        <button data-quick-id="andheri-east" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Andheri E</button>
+        <button data-quick-id="borivali-east" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Borivali</button>
+        <button data-quick-id="vasai-road-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Vasai</button>
+        <button data-quick-id="virar-west" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Virar</button>
+        <button data-quick-id="palghar" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Palghar</button>
+        <button data-quick-id="boisar" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Boisar</button>
+        <button data-quick-id="dahanu-road" class="quick-pill shrink-0 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-sky-500/15 hover:text-sky-500 transition">Dahanu Road</button>
+      </div>
+    </section>
+
+    <!-- Error Banner (Only shows on true network outage) -->
+    <div id="error-banner" class="hidden bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-300 rounded-2xl p-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <i data-lucide="alert-triangle" class="w-5 h-5 shrink-0 text-rose-500"></i>
+        <p id="error-banner-text" class="text-sm font-medium">Unable to reach live telemetry server.</p>
+      </div>
+      <button id="error-retry-btn" class="px-3 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 transition shrink-0">Retry</button>
+    </div>
+
+    <!-- SECTION 2: HERO LIVE AQI GAUGE + WEATHER & COASTAL DISPERSION -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Main Hero Card (7 Cols) -->
+      <div class="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm relative overflow-hidden flex flex-col justify-between">
+        <div id="hero-top-bar" class="absolute top-0 left-0 right-0 h-1.5 bg-emerald-500 transition-colors duration-300"></div>
+
+        <div>
+          <!-- Top Metadata -->
+          <div class="flex flex-wrap items-start justify-between gap-2 mb-4">
+            <div>
+              <div class="flex items-center gap-2 text-xs font-semibold text-sky-500 uppercase tracking-wider mb-1">
+                <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                <span id="display-zone-name">Bandra – Khar – Santacruz – Andheri</span>
+                <span>•</span>
+                <span id="display-coords" class="font-mono text-slate-400">19.0843°N, 72.8360°E</span>
+              </div>
+              <h2 id="display-subarea-name" class="text-2xl sm:text-3xl font-extrabold tracking-tight">Santacruz West</h2>
+              <p id="display-subarea-landmarks" class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">SV Road / Milan Subway / Linking Road North</p>
+            </div>
+
+            <div class="flex flex-col items-end gap-1">
+              <span id="display-scale-badge" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                India CPCB NAQI (0–500)
+              </span>
+              <span id="waqi-station-pill" class="text-[11px] font-mono text-slate-400">
+                CPCB Node: Syncing...
+              </span>
+            </div>
+          </div>
+
+          <!-- Big AQI Display -->
+          <div class="flex flex-wrap items-center gap-6 my-2">
+            <div class="flex items-baseline gap-3">
+              <span id="hero-aqi-value" class="text-6xl sm:text-7xl font-black font-mono tracking-tighter text-emerald-500 transition-colors">--</span>
+              <div class="flex flex-col">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Live AQI</span>
+                <span id="hero-aqi-secondary" class="text-xs font-mono text-slate-500 dark:text-slate-400">US AQI: --</span>
+              </div>
+            </div>
+
+            <div class="flex-1 min-w-[200px]">
+              <div class="flex items-center gap-2 mb-1.5 flex-wrap">
+                <span id="hero-aqi-category" class="px-3 py-1 rounded-xl text-sm font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                  Loading...
+                </span>
+                <span id="hero-dominant-pollutant" class="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Primary: PM2.5
+                </span>
+              </div>
+              <p id="hero-health-summary" class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                Streaming live atmospheric telemetry...
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- CPCB NAQI Color Scale Bar -->
+        <div class="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div class="flex justify-between text-[10px] font-semibold text-slate-400 mb-1.5">
+            <span>0 Good</span>
+            <span>50 Satisfactory</span>
+            <span>100 Moderate</span>
+            <span>200 Poor</span>
+            <span>300 Very Poor</span>
+            <span>400+ Severe</span>
+          </div>
+          <div class="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-800 relative">
+            <div class="h-full bg-emerald-500" style="width: 10%"></div>
+            <div class="h-full bg-lime-400" style="width: 10%"></div>
+            <div class="h-full bg-amber-400" style="width: 20%"></div>
+            <div class="h-full bg-orange-500" style="width: 20%"></div>
+            <div class="h-full bg-rose-500" style="width: 20%"></div>
+            <div class="h-full bg-purple-700" style="width: 20%"></div>
+          </div>
+          <div class="relative h-3 mt-0.5">
+            <div id="aqi-scale-marker" class="absolute top-0 -translate-x-1/2 transition-all duration-500" style="left: 15%">
+              <div class="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[6px] border-b-slate-900 dark:border-b-white mx-auto"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Micro-Weather & Coastal Dispersion (5 Cols) -->
+      <div class="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <i data-lucide="cloud-sun" class="w-4 h-4 text-sky-500"></i>
+              <h3 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">Coastal Dispersion &amp; Weather</h3>
+            </div>
+            <span id="sea-breeze-badge" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/10 text-sky-500">
+              Analyzing...
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+              <div class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <i data-lucide="thermometer" class="w-3.5 h-3.5 text-amber-500"></i>
+                <span>Temperature</span>
+              </div>
+              <div id="weather-temp" class="text-xl font-bold font-mono">-- °C</div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+              <div class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <i data-lucide="droplets" class="w-3.5 h-3.5 text-sky-500"></i>
+                <span>Humidity</span>
+              </div>
+              <div id="weather-humidity" class="text-xl font-bold font-mono">-- %</div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+              <div class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <i data-lucide="wind" class="w-3.5 h-3.5 text-teal-500"></i>
+                <span>Wind Speed</span>
+              </div>
+              <div id="weather-wind" class="text-xl font-bold font-mono">-- km/h</div>
+            </div>
+
+            <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
+              <div class="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <i data-lucide="compass" class="w-3.5 h-3.5 text-indigo-500"></i>
+                <span>Wind Direction</span>
+              </div>
+              <div id="weather-wind-dir" class="text-xl font-bold font-mono">--</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <span>Surface Pressure: <strong id="weather-pressure" class="font-mono text-slate-700 dark:text-slate-200">-- hPa</strong></span>
+          <span id="nearest-station-tag" class="font-mono text-[11px] text-sky-500">Node: CAMS + CPCB</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: INTERACTIVE CLICK-TO-MEASURE CORRIDOR MAP (COLABA TO DAHANU) -->
+    <section class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <div>
+          <h3 class="text-base font-bold flex items-center gap-2">
+            <i data-lucide="map" class="w-4 h-4 text-sky-500"></i>
+            <span>Interactive Colaba &amp; Churchgate → Virar &amp; Dahanu Click-to-Measure Map</span>
+          </h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Click <strong>any station marker</strong> or tap <strong>anywhere on the map</strong> to drop a pin and stream live AQI at those exact coordinates
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="btn-fit-corridor" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-850 hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition">
+            Zoom Full Corridor (Colaba–Dahanu)
+          </button>
+        </div>
+      </div>
+
+      <div id="corridor-map" class="w-full h-80 sm:h-96 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800"></div>
+    </section>
+
+    <!-- SECTION 4: LIVE 8-POLLUTANT CONCENTRATIONS & CPCB SUB-INDICES -->
+    <section>
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-2">
+          <i data-lucide="activity" class="w-4 h-4 text-sky-500"></i>
+          <span>Live Pollutant Concentrations &amp; India CPCB Sub-Indices</span>
+        </h3>
+        <span class="text-xs text-slate-400">Real-time CAMS &amp; ground sensor assimilation</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3" id="pollutants-grid"></div>
+    </section>
+
+    <!-- SECTION 5: 24H / 72H PREDICTIVE CHART + "WHAT-IF" MICRO-CLIMATE SIMULATOR -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 class="text-base font-bold flex items-center gap-2">
+              <i data-lucide="trending-up" class="w-4 h-4 text-sky-500"></i>
+              <span id="chart-title">24-Hour AQI &amp; Particulate Prediction</span>
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Hourly forecast trajectory + interactive micro-climate scenario overlay</p>
+          </div>
+          <div class="inline-flex rounded-xl bg-slate-100 dark:bg-slate-850 p-1 border border-slate-200 dark:border-slate-800">
+            <button id="btn-horizon-24" class="px-3 py-1 rounded-lg text-xs font-semibold bg-sky-500 text-white transition">24 Hours</button>
+            <button id="btn-horizon-72" class="px-3 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition">72 Hours</button>
+          </div>
+        </div>
+        <div class="relative w-full h-72 sm:h-80 flex-1">
+          <canvas id="aqiForecastChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Interactive Simulator -->
+      <div class="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-base font-bold flex items-center gap-2">
+              <i data-lucide="sliders" class="w-4 h-4 text-indigo-500"></i>
+              <span>Corridor AQI Simulator</span>
+            </h3>
+            <button id="btn-reset-sim" class="text-xs font-semibold text-sky-500 hover:underline">Reset to Live Baseline</button>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">
+            Simulate WEH / NH-48 traffic, Arabian Sea breeze, construction dust &amp; humidity:
+          </p>
+
+          <div class="space-y-4">
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1">
+                <span>Traffic Density (WEH / SV Rd / NH-48)</span>
+                <span id="sim-traffic-val" class="font-mono text-sky-500">100% (Normal)</span>
+              </div>
+              <input type="range" id="sim-traffic" min="60" max="160" step="10" value="100" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1">
+                <span>Arabian Sea Breeze Speed</span>
+                <span id="sim-wind-val" class="font-mono text-teal-500">0 km/h (Live)</span>
+              </div>
+              <input type="range" id="sim-wind" min="-10" max="15" step="1" value="0" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1">
+                <span>Construction &amp; Metro Dust Index</span>
+                <span id="sim-dust-val" class="font-mono text-amber-500">0% (Baseline)</span>
+              </div>
+              <input type="range" id="sim-dust" min="-30" max="80" step="5" value="0" class="w-full" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs font-semibold mb-1">
+                <span>Coastal Humidity Trapping</span>
+                <span id="sim-humidity-val" class="font-mono text-indigo-400">0% (Baseline)</span>
+              </div>
+              <input type="range" id="sim-humidity" min="-20" max="30" step="5" value="0" class="w-full" />
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Simulated +6h Peak AQI</span>
+              <div class="flex items-baseline gap-2 mt-0.5">
+                <span id="sim-predicted-aqi" class="text-2xl font-extrabold font-mono text-sky-500">--</span>
+                <span id="sim-delta-badge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">0% vs forecast</span>
+              </div>
+            </div>
+            <span id="sim-category-label" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-500">--</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 6: LIVE CORRIDOR GRADIENT STRIP (COLABA -> DAHANU) & HEALTH ADVISORIES -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div class="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div>
+            <h3 class="text-base font-bold flex items-center gap-2">
+              <i data-lucide="layers" class="w-4 h-4 text-sky-500"></i>
+              <span>Live Corridor Comparison: Colaba &amp; Churchgate → Virar &amp; Dahanu</span>
+            </h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Real-time South-to-North Western Line &amp; Palghar benchmark telemetry (tap any row to inspect)</p>
+          </div>
+          <button id="btn-refresh-comparison" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-850 hover:bg-slate-200 dark:hover:bg-slate-800 transition">
+            Sync Corridor
+          </button>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <th class="py-2.5 px-3">Station / Locality</th>
+                <th class="py-2.5 px-3">Live AQI</th>
+                <th class="py-2.5 px-3">Category</th>
+                <th class="py-2.5 px-3">PM2.5 / PM10</th>
+                <th class="py-2.5 px-3">Wind</th>
+              </tr>
+            </thead>
+            <tbody id="comparison-table-body" class="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+              <tr>
+                <td colspan="5" class="py-6 text-center text-xs text-slate-400">Streaming live corridor stations from Colaba to Dahanu...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Health Advisories -->
+      <div class="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <h3 class="text-base font-bold flex items-center gap-2 mb-3">
+            <i data-lucide="heart-pulse" class="w-4 h-4 text-rose-500"></i>
+            <span>Health &amp; Commute Advisory</span>
+          </h3>
+          <div id="advisory-cards" class="space-y-3"></div>
+        </div>
+        <div class="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+          <span>India CPCB NAQI Standard</span>
+          <span>Colaba – Palghar – Dahanu</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-200 dark:border-slate-800/80 py-5 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+    Mumbai Air Monitoring • Real-Time AQI &amp; Predictive Dispersion Monitor covering Colaba, Churchgate, Santacruz, Bandra, Borivali, Vasai, Virar, Palghar, Boisar &amp; Dahanu.
+  </footer>
+
+  <!-- ========================================================================== -->
+  <!-- JAVASCRIPT APPLICATION ENGINE (ZERO-CONFIG 4 LIVE APIS)                    -->
+  <!-- ========================================================================== -->
+  <script>
+    /**
+     * ============================================================================
+     * 1. COMPLETE 75+ LOCALITY CORRIDOR DATABASE (COLABA & CHURCHGATE TO DAHANU)
+     * ============================================================================
+     */
+    const CORRIDOR_LOCATIONS = [
+      // 1. SOUTH MUMBAI & COLABA-CHURCHGATE (16)
+      { id: 'colaba', zone: 'South Mumbai', name: 'Colaba', landmarks: 'Gateway of India / Colaba Causeway / Sassoon Dock', lat: 18.9067, lon: 72.8147, benchmark: true },
+      { id: 'cuffe-parade', zone: 'South Mumbai', name: 'Cuffe Parade', landmarks: 'World Trade Centre / Maker Towers / Badhwar Park', lat: 18.9125, lon: 72.8185, benchmark: false },
+      { id: 'navy-nagar', zone: 'South Mumbai', name: 'Navy Nagar', landmarks: 'TIFR / Southern Tip Promenade / Sagar Upvan', lat: 18.8985, lon: 72.8105, benchmark: false },
+      { id: 'nariman-point', zone: 'South Mumbai', name: 'Nariman Point', landmarks: 'NCPA / Marine Drive South / Vidhan Bhavan', lat: 18.9256, lon: 72.8242, benchmark: false },
+      { id: 'churchgate', zone: 'South Mumbai', name: 'Churchgate', landmarks: 'Churchgate Terminus / Oval Maidan / Eros', lat: 18.9322, lon: 72.8264, benchmark: true },
+      { id: 'marine-lines', zone: 'South Mumbai', name: 'Marine Lines', landmarks: 'Princess Street Flyover / Marine Drive Promenade', lat: 18.9447, lon: 72.8235, benchmark: false },
+      { id: 'charni-road', zone: 'South Mumbai', name: 'Charni Road', landmarks: 'Girgaon Chowpatty / Opera House / Saifee Hospital', lat: 18.9518, lon: 72.8184, benchmark: false },
+      { id: 'grant-road', zone: 'South Mumbai', name: 'Grant Road', landmarks: 'August Kranti Maidan / Nana Chowk / Lamington Rd', lat: 18.9633, lon: 72.8158, benchmark: false },
+      { id: 'mumbai-central', zone: 'South Mumbai', name: 'Mumbai Central', landmarks: 'Mumbai Central Terminus / Tardeo / Haji Ali', lat: 18.9690, lon: 72.8193, benchmark: false },
+      { id: 'mahalaxmi', zone: 'South Mumbai', name: 'Mahalaxmi', landmarks: 'Mahalaxmi Racecourse / Saat Rasta / Jacob Circle', lat: 18.9827, lon: 72.8189, benchmark: false },
+      { id: 'lower-parel', zone: 'South Mumbai', name: 'Lower Parel', landmarks: 'High Street Phoenix / Kamala Mills / Senapati Bapat Marg', lat: 18.9977, lon: 72.8276, benchmark: false },
+      { id: 'worli', zone: 'South Mumbai', name: 'Worli', landmarks: 'Worli Sea Face / Coastal Road / Sea Link South', lat: 19.0176, lon: 72.8150, benchmark: false },
+      { id: 'prabhadevi', zone: 'South Mumbai', name: 'Prabhadevi', landmarks: 'Siddhivinayak Temple / Century Bazaar / Ravindra Natya', lat: 19.0144, lon: 72.8280, benchmark: false },
+      { id: 'dadar-west', zone: 'South Mumbai', name: 'Dadar West', landmarks: 'Shivaji Park / Dadar Chowpatty / Ranade Road', lat: 19.0222, lon: 72.8384, benchmark: true },
+      { id: 'dadar-east', zone: 'South Mumbai', name: 'Dadar East', landmarks: 'Dadar TT Circle / Hindmata / Parel Border', lat: 19.0185, lon: 72.8479, benchmark: false },
+      { id: 'mahim', zone: 'South Mumbai', name: 'Mahim', landmarks: 'Mahim Causeway / Mahim Bay / Sitladevi Temple', lat: 19.0354, lon: 72.8423, benchmark: false },
+
+      // 2. BANDRA – KHAR – SANTACRUZ – ANDHERI (13)
+      { id: 'bandra-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Bandra West (Bandstand / Pali Hill)', landmarks: 'Bandstand / Pali Hill / Linking Road / Hill Road', lat: 19.0596, lon: 72.8295, benchmark: true },
+      { id: 'bandra-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Bandra East (Kherwadi)', landmarks: 'Kherwadi Junction / Bandra Terminus / WEH', lat: 19.0587, lon: 72.8468, benchmark: false },
+      { id: 'bkc', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'BKC (Bandra Kurla Complex)', landmarks: 'G-Block / Jio World Centre / Mithi River', lat: 19.0653, lon: 72.8687, benchmark: true },
+      { id: 'khar-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Khar West', landmarks: 'Khar Danda / 14th Road / Linking Road North', lat: 19.0700, lon: 72.8338, benchmark: false },
+      { id: 'khar-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Khar East', landmarks: 'Golibar / Khar Subway / Santacruz Border', lat: 19.0714, lon: 72.8453, benchmark: false },
+      { id: 'santacruz-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Santacruz West (Linking Rd / Juhu Tara)', landmarks: 'SV Road / Milan Subway / Juhu Tara Road', lat: 19.0843, lon: 72.8360, benchmark: true },
+      { id: 'santacruz-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Santacruz East (Vakola / Kalina)', landmarks: 'Vakola Junction / Kalina University / WEH', lat: 19.0815, lon: 72.8536, benchmark: false },
+      { id: 'vile-parle-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Vile Parle West', landmarks: 'Mithibai College / Irla / Juhu Scheme', lat: 19.1025, lon: 72.8378, benchmark: false },
+      { id: 'vile-parle-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Vile Parle East (CSMIA Airport)', landmarks: 'CSMIA T1 & T2 / Sahar / Hanuman Road', lat: 19.0990, lon: 72.8505, benchmark: false },
+      { id: 'andheri-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Andheri West (Lokhandwala / Versova)', landmarks: 'Lokhandwala Complex / Versova Beach / DN Nagar', lat: 19.1197, lon: 72.8464, benchmark: false },
+      { id: 'andheri-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Andheri East (MIDC / SEEPZ)', landmarks: 'Chakala Metro / SEEPZ / MIDC Industrial Area', lat: 19.1136, lon: 72.8697, benchmark: true },
+      { id: 'jogeshwari-west', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Jogeshwari West', landmarks: 'Oshiwara / SV Road / Behram Baug', lat: 19.1368, lon: 72.8432, benchmark: false },
+      { id: 'jogeshwari-east', zone: 'Bandra – Khar – Santacruz – Andheri', name: 'Jogeshwari East', landmarks: 'JVLR Junction / Caves Road / WEH', lat: 19.1351, lon: 72.8569, benchmark: false },
+
+      // 3. WESTERN SUBURBS NORTH (10)
+      { id: 'goregaon-west', zone: 'Western Suburbs North', name: 'Goregaon West', landmarks: 'Bangur Nagar / Motilal Nagar / Link Road', lat: 19.1645, lon: 72.8442, benchmark: false },
+      { id: 'goregaon-east', zone: 'Western Suburbs North', name: 'Goregaon East (Aarey)', landmarks: 'Aarey Colony / Oberoi Mall / Film City Road', lat: 19.1653, lon: 72.8638, benchmark: false },
+      { id: 'malad-west', zone: 'Western Suburbs North', name: 'Malad West (Marve / Mindspace)', landmarks: 'Mindspace IT Park / Inorbit / Marve Road', lat: 19.1874, lon: 72.8484, benchmark: false },
+      { id: 'malad-east', zone: 'Western Suburbs North', name: 'Malad East', landmarks: 'Dindoshi / Kurar Village / Film City Border', lat: 19.1860, lon: 72.8615, benchmark: false },
+      { id: 'kandivali-west', zone: 'Western Suburbs North', name: 'Kandivali West', landmarks: 'Mahavir Nagar / Charkop / Link Road', lat: 19.2047, lon: 72.8376, benchmark: false },
+      { id: 'kandivali-east', zone: 'Western Suburbs North', name: 'Kandivali East (Thakur Village)', landmarks: 'Thakur Village / Lokhandwala Township / Akurli', lat: 19.2094, lon: 72.8682, benchmark: false },
+      { id: 'borivali-west', zone: 'Western Suburbs North', name: 'Borivali West', landmarks: 'IC Colony / Eksar / Shimpoli / Link Road', lat: 19.2307, lon: 72.8467, benchmark: false },
+      { id: 'borivali-east', zone: 'Western Suburbs North', name: 'Borivali East (SGNP)', landmarks: 'Sanjay Gandhi National Park / Magathane / WEH', lat: 19.2288, lon: 72.8568, benchmark: true },
+      { id: 'dahisar-west', zone: 'Western Suburbs North', name: 'Dahisar West', landmarks: 'Kandarpada / Link Road End / Dahisar River', lat: 19.2502, lon: 72.8502, benchmark: false },
+      { id: 'dahisar-east', zone: 'Western Suburbs North', name: 'Dahisar East', landmarks: 'Dahisar Check Naka / Anand Nagar / Ketkipada', lat: 19.2494, lon: 72.8655, benchmark: false },
+
+      // 4. MIRA-BHAYANDAR & VASAI-VIRAR (11)
+      { id: 'mira-road-east', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Mira Road East', landmarks: 'Shanti Park / Kanakia / Mira-Bhayandar Road', lat: 19.2813, lon: 72.8685, benchmark: false },
+      { id: 'bhayandar-west', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Bhayandar West', landmarks: 'Maxus Mall / Uttan Coastal Road / Gorai Creek', lat: 19.2952, lon: 72.8479, benchmark: false },
+      { id: 'bhayandar-east', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Bhayandar East', landmarks: 'Navghar / Jesal Park / Vasai Creek Bridge', lat: 19.3012, lon: 72.8620, benchmark: false },
+      { id: 'naigaon', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Naigaon', landmarks: 'Naigaon Creek Bridge / Juchandra / Sunteck', lat: 19.3515, lon: 72.8465, benchmark: false },
+      { id: 'vasai-road-west', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Vasai Road West', landmarks: 'Ambadi Road / Manickpur / Vasai Fort / Bhuigaon', lat: 19.3665, lon: 72.8135, benchmark: true },
+      { id: 'vasai-east', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Vasai East', landmarks: 'Evershine City / Waliv MIDC / NH-48 Pelhar', lat: 19.3832, lon: 72.8520, benchmark: false },
+      { id: 'nallasopara-west', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Nallasopara West', landmarks: 'Sriprastha / Fun Fiesta / Samel Pada', lat: 19.4154, lon: 72.8112, benchmark: false },
+      { id: 'nallasopara-east', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Nallasopara East', landmarks: 'Tulinj / Achole Road / Central Park', lat: 19.4188, lon: 72.8315, benchmark: false },
+      { id: 'virar-west', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Virar West', landmarks: 'Global City / Bolinj / Agashi', lat: 19.4559, lon: 72.8015, benchmark: true },
+      { id: 'virar-east', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Virar East', landmarks: 'Manvelpada / Jivdani Foothills / Phoolpada', lat: 19.4582, lon: 72.8255, benchmark: false },
+      { id: 'arnala-beach', zone: 'Mira-Bhayandar & Vasai-Virar', name: 'Arnala Beach', landmarks: 'Arnala Fort / Arnala Coastal Promenade', lat: 19.4655, lon: 72.7358, benchmark: false },
+
+      // 5. PALGHAR – BOISAR – DAHANU CORRIDOR (10)
+      { id: 'vaitarna', zone: 'Palghar – Boisar – Dahanu', name: 'Vaitarna', landmarks: 'Vaitarna Creek Railway Bridge / Tilher', lat: 19.5180, lon: 72.8425, benchmark: false },
+      { id: 'saphale', zone: 'Palghar – Boisar – Dahanu', name: 'Saphale', landmarks: 'Saphale Station / Tandulwadi / Edvan Beach', lat: 19.5768, lon: 72.8215, benchmark: false },
+      { id: 'kelve-road', zone: 'Palghar – Boisar – Dahanu', name: 'Kelve Road', landmarks: 'Kelva Beach / Shitladevi / Kelve Road Station', lat: 19.6295, lon: 72.7712, benchmark: false },
+      { id: 'palghar', zone: 'Palghar – Boisar – Dahanu', name: 'Palghar Town', landmarks: 'Palghar District HQ / Mahim Rd / Tembhode', lat: 19.6967, lon: 72.7699, benchmark: true },
+      { id: 'umroli', zone: 'Palghar – Boisar – Dahanu', name: 'Umroli', landmarks: 'Umroli Station / Boisar South Corridor', lat: 19.7490, lon: 72.7635, benchmark: false },
+      { id: 'boisar', zone: 'Palghar – Boisar – Dahanu', name: 'Boisar (MIDC)', landmarks: 'Tarapur MIDC Industrial Belt / Navapur / Boisar', lat: 19.8036, lon: 72.7562, benchmark: true },
+      { id: 'vangaon', zone: 'Palghar – Boisar – Dahanu', name: 'Vangaon', landmarks: 'Vangaon Station / Chinchani Coastal Belt', lat: 19.8785, lon: 72.7485, benchmark: false },
+      { id: 'dahanu-road', zone: 'Palghar – Boisar – Dahanu', name: 'Dahanu Road', landmarks: 'Dahanu Road Junction / Chikoo Orchards', lat: 19.9903, lon: 72.7397, benchmark: true },
+      { id: 'dahanu-beach', zone: 'Palghar – Boisar – Dahanu', name: 'Dahanu Beach', landmarks: 'Dahanu Fort / Dahanu Coastal Promenade', lat: 19.9725, lon: 72.7285, benchmark: false },
+      { id: 'bordi', zone: 'Palghar – Boisar – Dahanu', name: 'Bordi', landmarks: 'Bordi Beach Promenade / Gholvad Northern Coast', lat: 20.1185, lon: 72.7345, benchmark: false },
+
+      // 6. CENTRAL & HARBOUR LINE HUBS (15)
+      { id: 'byculla', zone: 'Central & Harbour Hubs', name: 'Byculla', landmarks: 'Veermata Jijabai Bhosale Udyan / Gloria Church', lat: 18.9750, lon: 72.8331, benchmark: false },
+      { id: 'parel-lalbaug', zone: 'Central & Harbour Hubs', name: 'Parel & Lalbaug', landmarks: 'KEM Hospital / ITC Grand Central / Lalbaug', lat: 18.9942, lon: 72.8375, benchmark: false },
+      { id: 'wadala', zone: 'Central & Harbour Hubs', name: 'Wadala', landmarks: 'Wadala Truck Terminal / Bhakti Park / Monorail', lat: 19.0170, lon: 72.8590, benchmark: false },
+      { id: 'sion', zone: 'Central & Harbour Hubs', name: 'Sion', landmarks: 'Sion Circle / Eastern Express Highway / Dharavi', lat: 19.0434, lon: 72.8633, benchmark: false },
+      { id: 'kurla-west', zone: 'Central & Harbour Hubs', name: 'Kurla West', landmarks: 'LBS Marg / Phoenix Marketcity / Kurla Terminus', lat: 19.0726, lon: 72.8845, benchmark: false },
+      { id: 'vidyavihar', zone: 'Central & Harbour Hubs', name: 'Vidyavihar', landmarks: 'Somaiya Vidyavihar / Neelkanth Kingdom', lat: 19.0796, lon: 72.8972, benchmark: false },
+      { id: 'chembur', zone: 'Central & Harbour Hubs', name: 'Chembur', landmarks: 'Diamond Garden / RCF / Eastern Freeway', lat: 19.0522, lon: 72.9005, benchmark: false },
+      { id: 'govandi-mankhurd', zone: 'Central & Harbour Hubs', name: 'Govandi & Mankhurd', landmarks: 'Deonar / Vashi Creek Bridge Toll', lat: 19.0544, lon: 72.9225, benchmark: false },
+      { id: 'ghatkopar', zone: 'Central & Harbour Hubs', name: 'Ghatkopar', landmarks: 'Ghatkopar Metro / R-City Mall / Pant Nagar', lat: 19.0860, lon: 72.9090, benchmark: false },
+      { id: 'vikhroli', zone: 'Central & Harbour Hubs', name: 'Vikhroli', landmarks: 'Godrej One / Pirojshanagar / EEH', lat: 19.1105, lon: 72.9278, benchmark: false },
+      { id: 'powai', zone: 'Central & Harbour Hubs', name: 'Powai', landmarks: 'Hiranandani Gardens / Powai Lake / IIT Bombay', lat: 19.1176, lon: 72.9060, benchmark: false },
+      { id: 'bhandup', zone: 'Central & Harbour Hubs', name: 'Bhandup', landmarks: 'Bhandup Pumping Station / LBS Marg / Nahur', lat: 19.1455, lon: 72.9372, benchmark: false },
+      { id: 'mulund', zone: 'Central & Harbour Hubs', name: 'Mulund', landmarks: 'Mulund Check Naka / Yogi Hills / LBS Marg', lat: 19.1726, lon: 72.9565, benchmark: false },
+      { id: 'thane-west', zone: 'Central & Harbour Hubs', name: 'Thane West', landmarks: 'Teen Hath Naka / Ghodbunder Rd / Upvan Lake', lat: 19.2183, lon: 72.9781, benchmark: false },
+      { id: 'navi-mumbai-vashi', zone: 'Central & Harbour Hubs', name: 'Navi Mumbai (Vashi)', landmarks: 'Vashi Sector 17 / Inorbit Vashi / Palm Beach Rd', lat: 19.0771, lon: 72.9986, benchmark: false }
+    ];
+
+    /**
+     * ============================================================================
+     * 2. APPLICATION STATE
+     * ============================================================================
+     */
+    const state = {
+      selectedLocation: CORRIDOR_LOCATIONS.find(l => l.id === 'santacruz-west') || CORRIDOR_LOCATIONS[0],
+      activeZoneFilter: 'ALL',
+      aqiScale: 'CPCB', // 'CPCB' | 'US'
+      forecastHorizon: 24, // 24 | 72
+      telemetry: {
+        aqCurrent: null,
+        aqHourly: null,
+        weather: null,
+        waqiStation: null,
+        latencies: { cams: 0, wx: 0, waqi: 0 },
+        rawPayloads: {}
+      },
+      chartInstance: null,
+      mapInstance: null,
+      mapMarkersLayer: null,
+      customPinMarker: null,
+      sim: {
+        traffic: 100,
+        windDelta: 0,
+        dustDelta: 0,
+        humidityDelta: 0
+      }
+    };
+
+    /**
+     * ============================================================================
+     * 3. INDIA CPCB NATIONAL AQI (NAQI) BREAKPOINT ENGINE (0 - 500)
+     * ============================================================================
+     */
+    const CPCB_BREAKPOINTS = {
+      pm2_5: [[0, 30, 0, 50], [30, 60, 51, 100], [60, 90, 101, 200], [90, 120, 201, 300], [120, 250, 301, 400], [250, 500, 401, 500]],
+      pm10: [[0, 50, 0, 50], [50, 100, 51, 100], [100, 250, 101, 200], [250, 350, 201, 300], [350, 430, 301, 400], [430, 600, 401, 500]],
+      no2: [[0, 40, 0, 50], [40, 80, 51, 100], [80, 180, 101, 200], [180, 280, 201, 300], [280, 400, 301, 400], [400, 800, 401, 500]],
+      so2: [[0, 40, 0, 50], [40, 80, 51, 100], [80, 380, 101, 200], [380, 800, 201, 300], [800, 1600, 301, 400], [1600, 2400, 401, 500]],
+      co: [[0, 1.0, 0, 50], [1.0, 2.0, 51, 100], [2.0, 10.0, 101, 200], [10.0, 17.0, 201, 300], [17.0, 34.0, 301, 400], [34.0, 50.0, 401, 500]],
+      o3: [[0, 50, 0, 50], [50, 100, 51, 100], [100, 168, 101, 200], [168, 208, 201, 300], [208, 748, 301, 400], [748, 1000, 401, 500]]
+    };
+
+    function calcSubIndex(conc, table) {
+      if (conc == null || isNaN(conc) || conc < 0) return 0;
+      for (const [cLow, cHigh, iLow, iHigh] of table) {
+        if (conc <= cHigh) {
+          return Math.round(((iHigh - iLow) / (cHigh - cLow)) * (conc - cLow) + iLow);
+        }
+      }
+      return 500;
+    }
+
+    function computeIndianCPCB_AQI(pollutants) {
+      const subs = {
+        'PM2.5': calcSubIndex(pollutants.pm2_5, CPCB_BREAKPOINTS.pm2_5),
+        'PM10': calcSubIndex(pollutants.pm10, CPCB_BREAKPOINTS.pm10),
+        'NO2': calcSubIndex(pollutants.nitrogen_dioxide, CPCB_BREAKPOINTS.no2),
+        'SO2': calcSubIndex(pollutants.sulphur_dioxide, CPCB_BREAKPOINTS.so2),
+        'CO': calcSubIndex((pollutants.carbon_monoxide || 0) / 1000, CPCB_BREAKPOINTS.co),
+        'O3': calcSubIndex(pollutants.ozone, CPCB_BREAKPOINTS.o3)
+      };
+
+      let maxAqi = 0;
+      let dominant = 'PM2.5';
+      for (const [key, val] of Object.entries(subs)) {
+        if (val > maxAqi) {
+          maxAqi = val;
+          dominant = key;
+        }
+      }
+      return { aqi: maxAqi, dominant, subIndices: subs };
+    }
+
+    function getAQIMetadata(aqi, scale = 'CPCB') {
+      if (scale === 'CPCB') {
+        if (aqi <= 50) return { label: 'Good', color: '#10b981', badgeBg: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30', summary: 'Minimal impact. Clean coastal air across Marine Drive, Juhu, Versova, Arnala & Dahanu.' };
+        if (aqi <= 100) return { label: 'Satisfactory', color: '#84cc16', badgeBg: 'bg-lime-500/15 text-lime-600 dark:text-lime-400 border-lime-500/30', summary: 'Acceptable air quality; minor breathing discomfort possible for unusually sensitive people.' };
+        if (aqi <= 200) return { label: 'Moderate', color: '#f59e0b', badgeBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30', summary: 'Breathing discomfort to people with asthma or heart conditions. Limit prolonged exertion near heavy traffic.' };
+        if (aqi <= 300) return { label: 'Poor', color: '#f97316', badgeBg: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30', summary: 'Breathing discomfort to most people on prolonged exposure. Wear an N95 mask along WEH, NH-48 or MIDC belts.' };
+        if (aqi <= 400) return { label: 'Very Poor', color: '#f43f5e', badgeBg: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30', summary: 'Respiratory illness on prolonged exposure. Avoid outdoor cardio and run HEPA filtration indoors.' };
+        return { label: 'Severe', color: '#9333ea', badgeBg: 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30', summary: 'Severe health impact even on healthy individuals. Stay indoors with windows sealed.' };
+      } else {
+        if (aqi <= 50) return { label: 'Good', color: '#10b981', badgeBg: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30', summary: 'Air quality is satisfactory, and air pollution poses little or no risk.' };
+        if (aqi <= 100) return { label: 'Moderate', color: '#f59e0b', badgeBg: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30', summary: 'Acceptable air quality; moderate health concern for a very small number of sensitive individuals.' };
+        if (aqi <= 150) return { label: 'Unhealthy (Sensitive)', color: '#f97316', badgeBg: 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30', summary: 'Members of sensitive groups may experience health effects.' };
+        if (aqi <= 200) return { label: 'Unhealthy', color: '#f43f5e', badgeBg: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30', summary: 'Everyone may begin to experience health effects.' };
+        if (aqi <= 300) return { label: 'Very Unhealthy', color: '#a855f7', badgeBg: 'bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30', summary: 'Health alert: everyone may experience more serious health effects.' };
+        return { label: 'Hazardous', color: '#be123c', badgeBg: 'bg-rose-700/20 text-rose-500 border-rose-600/40', summary: 'Emergency health warning.' };
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 4. UTILITY HELPERS
+     * ============================================================================
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-900 dark:bg-slate-800 text-white border-slate-700',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        error: 'bg-rose-600 text-white border-rose-500'
+      };
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs font-medium flex items-center justify-between gap-3 transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<span>${message}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function findNearestStation(lat, lon) {
+      let nearest = CORRIDOR_LOCATIONS[0];
+      let minDist = Infinity;
+      for (const loc of CORRIDOR_LOCATIONS) {
+        const d = haversineKm(lat, lon, loc.lat, loc.lon);
+        if (d < minDist) {
+          minDist = d;
+          nearest = loc;
+        }
+      }
+      return { station: nearest, distanceKm: minDist };
+    }
+
+    function degreesToCompass(deg) {
+      if (deg == null || isNaN(deg)) return '--';
+      const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+      return `${dirs[Math.round(deg / 22.5) % 16]} (${Math.round(deg)}°)`;
+    }
+
+    function formatISTTime() {
+      try {
+        return new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }) + ' IST';
+      } catch (e) {
+        return new Date().toLocaleTimeString();
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 5. ZERO-CONFIG MULTI-API TELEMETRY ENGINE (AUTOMATIC ON LOAD)
+     * ============================================================================
+     */
+    async function fetchLiveTelemetry(loc) {
+      const refreshIcon = document.getElementById('refresh-icon');
+      refreshIcon.classList.add('animate-spin');
+      document.getElementById('error-banner').classList.add('hidden');
+
+      const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${loc.lat}&longitude=${loc.lon}&current=us_aqi,european_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,dust,aerosol_optical_depth&hourly=us_aqi,pm2_5,pm10,nitrogen_dioxide,ozone&timezone=Asia%2FKolkata&forecast_days=3`;
+      const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,surface_pressure&timezone=Asia%2FKolkata`;
+      const waqiUrl = `https://api.waqi.info/feed/geo:${loc.lat};${loc.lon}/?token=demo`;
+
+      try {
+        const t0 = performance.now();
+        const [aqRes, wxRes] = await Promise.all([fetch(aqUrl), fetch(wxUrl)]);
+        const coreLatency = Math.round(performance.now() - t0);
+
+        if (!aqRes.ok || !wxRes.ok) throw new Error('Atmospheric stream interrupted');
+
+        const aqJson = await aqRes.json();
+        const wxJson = await wxRes.json();
+
+        state.telemetry.aqCurrent = aqJson.current;
+        state.telemetry.aqHourly = aqJson.hourly;
+        state.telemetry.weather = wxJson.current;
+        state.telemetry.latencies.cams = coreLatency;
+        state.telemetry.latencies.wx = coreLatency;
+
+        // Silent background cross-check with WAQI public demo feed (never throws or fails UI)
+        let waqiSummary = null;
+        try {
+          const tWaqi = performance.now();
+          const waqiRes = await fetch(waqiUrl);
+          const waqiLatency = Math.round(performance.now() - tWaqi);
+          const waqiJson = await waqiRes.json();
+          if (waqiJson && waqiJson.status === 'ok' && waqiJson.data) {
+            waqiSummary = {
+              station: waqiJson.data.city?.name || 'Mumbai CPCB Station',
+              aqi: waqiJson.data.aqi,
+              latencyMs: waqiLatency
+            };
+            state.telemetry.latencies.waqi = waqiLatency;
+          }
+        } catch (_) {
+          // Silently ignore if public WAQI demo endpoint is busy
+        }
+
+        state.telemetry.waqiStation = waqiSummary;
+        state.telemetry.rawPayloads = {
+          location: { name: loc.name, zone: loc.zone, lat: loc.lat, lon: loc.lon },
+          openMeteoAirQuality: aqJson.current,
+          openMeteoWeather: wxJson.current,
+          waqiGroundCrossCheck: waqiSummary || { status: 'CAMS Satellite Assimilation Active' }
+        };
+
+        // Update API Inspector Drawer metrics
+        document.getElementById('api-badge-cams').textContent = `200 OK • ${coreLatency}ms`;
+        document.getElementById('api-badge-wx').textContent = `200 OK • ${coreLatency}ms`;
+        if (waqiSummary) {
+          document.getElementById('api-badge-waqi').textContent = `200 OK • ${waqiSummary.latencyMs}ms`;
+          document.getElementById('api-detail-waqi').textContent = `${waqiSummary.station} (AQI ${waqiSummary.aqi})`;
+          document.getElementById('waqi-station-pill').textContent = `CPCB Cross-Check: ${waqiSummary.station.slice(0, 26)}`;
+        } else {
+          document.getElementById('api-badge-waqi').textContent = 'STANDBY';
+          document.getElementById('waqi-station-pill').textContent = 'Source: Open-Meteo CAMS Grid';
+        }
+
+        document.getElementById('last-updated-text').textContent = `LIVE • Updated ${formatISTTime()} • 4 APIs Active`;
+        renderDashboard();
+      } catch (err) {
+        console.error('Telemetry fetch error:', err);
+        document.getElementById('error-banner').classList.remove('hidden');
+        document.getElementById('error-banner-text').textContent = `Could not reach live atmospheric telemetry for ${loc.name}. Check internet connection.`;
+      } finally {
+        refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 6. DASHBOARD RENDERING ENGINE
+     * ============================================================================
+     */
+    function renderDashboard() {
+      const aq = state.telemetry.aqCurrent;
+      const wx = state.telemetry.weather;
+      const loc = state.selectedLocation;
+      if (!aq || !wx) return;
+
+      const cpcbResult = computeIndianCPCB_AQI(aq);
+      const activeAQI = state.aqiScale === 'CPCB' ? cpcbResult.aqi : Math.round(aq.us_aqi || cpcbResult.aqi);
+      const secondaryLabel = state.aqiScale === 'CPCB'
+        ? `US AQI: ${Math.round(aq.us_aqi || 0)}`
+        : `India CPCB: ${cpcbResult.aqi}`;
+
+      const meta = getAQIMetadata(activeAQI, state.aqiScale);
+
+      // Update Header Info & Raw JSON
+      document.getElementById('display-zone-name').textContent = loc.zone;
+      document.getElementById('display-coords').textContent = `${loc.lat.toFixed(4)}°N, ${loc.lon.toFixed(4)}°E`;
+      document.getElementById('display-subarea-name').textContent = loc.name;
+      document.getElementById('display-subarea-landmarks').textContent = loc.landmarks;
+      document.getElementById('display-scale-badge').textContent = state.aqiScale === 'CPCB' ? 'India CPCB NAQI (0–500)' : 'US EPA AQI (0–500)';
+      document.getElementById('raw-json-content').textContent = JSON.stringify(state.telemetry.rawPayloads, null, 2);
+
+      // Hero AQI Numbers
+      const heroValEl = document.getElementById('hero-aqi-value');
+      heroValEl.textContent = activeAQI;
+      heroValEl.style.color = meta.color;
+
+      document.getElementById('hero-aqi-secondary').textContent = secondaryLabel;
+      document.getElementById('hero-top-bar').style.backgroundColor = meta.color;
+
+      const catBadge = document.getElementById('hero-aqi-category');
+      catBadge.textContent = meta.label;
+      catBadge.className = `px-3 py-1 rounded-xl text-sm font-bold border ${meta.badgeBg}`;
+
+      document.getElementById('hero-dominant-pollutant').textContent = `Primary: ${cpcbResult.dominant}`;
+      document.getElementById('hero-health-summary').textContent = meta.summary;
+
+      const pct = Math.min(98, Math.max(2, (activeAQI / 500) * 100));
+      document.getElementById('aqi-scale-marker').style.left = `${pct}%`;
+
+      // Weather & Coastal Dispersion
+      document.getElementById('weather-temp').textContent = `${wx.temperature_2m?.toFixed(1) ?? '--'} °C`;
+      document.getElementById('weather-humidity').textContent = `${Math.round(wx.relative_humidity_2m ?? 0)} %`;
+      document.getElementById('weather-wind').textContent = `${wx.wind_speed_10m?.toFixed(1) ?? '--'} km/h`;
+      document.getElementById('weather-wind-dir').textContent = degreesToCompass(wx.wind_direction_10m);
+      document.getElementById('weather-pressure').textContent = `${Math.round(wx.surface_pressure ?? 1012)} hPa`;
+
+      const windSpeed = wx.wind_speed_10m || 0;
+      const breezeBadge = document.getElementById('sea-breeze-badge');
+      if (windSpeed >= 15) {
+        breezeBadge.textContent = 'Strong Coastal Dispersion';
+        breezeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-500';
+      } else if (windSpeed >= 8) {
+        breezeBadge.textContent = 'Moderate Sea Breeze';
+        breezeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-500';
+      } else {
+        breezeBadge.textContent = 'Low Wind / Stagnant Air';
+        breezeBadge.className = 'px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-500';
+      }
+
+      // Render 8 Pollutant Cards
+      renderPollutantCards(aq, cpcbResult.subIndices);
+
+      // Update Predictive Chart & Simulator
+      updateForecastAndSimulator();
+
+      // Render Health Advisories
+      renderHealthAdvisories(activeAQI, loc);
+    }
+
+    function renderPollutantCards(aq, subIndices) {
+      const cards = [
+        { name: 'PM2.5', val: aq.pm2_5?.toFixed(1), unit: 'µg/m³', sub: subIndices['PM2.5'], desc: 'Fine Particulate' },
+        { name: 'PM10', val: aq.pm10?.toFixed(1), unit: 'µg/m³', sub: subIndices['PM10'], desc: 'Coarse Dust' },
+        { name: 'NO₂', val: aq.nitrogen_dioxide?.toFixed(1), unit: 'µg/m³', sub: subIndices['NO2'], desc: 'Traffic Exhaust' },
+        { name: 'O₃', val: aq.ozone?.toFixed(1), unit: 'µg/m³', sub: subIndices['O3'], desc: 'Ground Ozone' },
+        { name: 'SO₂', val: aq.sulphur_dioxide?.toFixed(1), unit: 'µg/m³', sub: subIndices['SO2'], desc: 'Industrial Gas' },
+        { name: 'CO', val: ((aq.carbon_monoxide || 0) / 1000).toFixed(2), unit: 'mg/m³', sub: subIndices['CO'], desc: 'Carbon Monoxide' },
+        { name: 'Dust', val: aq.dust?.toFixed(1), unit: 'µg/m³', sub: null, desc: 'Mineral / Road Dust' },
+        { name: 'AOD', val: aq.aerosol_optical_depth?.toFixed(2), unit: 'index', sub: null, desc: 'Haze Optical Depth' }
+      ];
+
+      document.getElementById('pollutants-grid').innerHTML = cards.map(c => {
+        const subMeta = c.sub != null ? getAQIMetadata(c.sub, 'CPCB') : null;
+        return `
+          <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-extrabold text-slate-700 dark:text-slate-200">${c.name}</span>
+              ${subMeta ? `<span class="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md ${subMeta.badgeBg}">SI ${c.sub}</span>` : `<span class="text-[10px] text-slate-400">ATM</span>`}
+            </div>
+            <div class="my-1">
+              <span class="text-lg sm:text-xl font-bold font-mono">${c.val ?? '--'}</span>
+              <span class="text-[11px] text-slate-400 ml-0.5">${c.unit}</span>
+            </div>
+            <div class="text-[11px] text-slate-500 dark:text-slate-400 truncate">${c.desc}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /**
+     * ============================================================================
+     * 7. INTERACTIVE LEAFLET CLICK-TO-MEASURE CORRIDOR MAP (DARK MATTER TILES)
+     * ============================================================================
+     */
+    function initCorridorMap() {
+      const map = L.map('corridor-map', {
+        center: [19.42, 72.81],
+        zoom: 9,
+        scrollWheelZoom: false
+      });
+
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO',
+        subdomains: 'abcd',
+        maxZoom: 18
+      }).addTo(map);
+
+      state.mapInstance = map;
+      state.mapMarkersLayer = L.layerGroup().addTo(map);
+
+      CORRIDOR_LOCATIONS.forEach(loc => {
+        const marker = L.circleMarker([loc.lat, loc.lon], {
+          radius: loc.benchmark ? 7 : 5,
+          fillColor: loc.benchmark ? '#38bdf8' : '#818cf8',
+          color: '#0f172a',
+          weight: 1.5,
+          opacity: 1,
+          fillOpacity: 0.92
+        });
+
+        marker.bindTooltip(`<strong>${loc.name}</strong><br/><span style="font-size:11px;color:#94a3b8">${loc.zone}</span>`, { direction: 'top' });
+        marker.on('click', (e) => {
+          L.DomEvent.stopPropagation(e);
+          selectLocationById(loc.id);
+        });
+        marker.addTo(state.mapMarkersLayer);
+      });
+
+      map.on('click', (e) => {
+        const { lat, lng } = e.latlng;
+        measureCustomCoordinates(Number(lat.toFixed(4)), Number(lng.toFixed(4)), 'Dropped Map Pin');
+      });
+    }
+
+    function measureCustomCoordinates(lat, lon, labelPrefix = 'Custom Pin') {
+      const { station, distanceKm } = findNearestStation(lat, lon);
+      const customLoc = {
+        id: `custom-${lat}-${lon}`,
+        zone: `${labelPrefix} (${distanceKm.toFixed(1)} km from ${station.name})`,
+        name: `${labelPrefix} (${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E)`,
+        landmarks: `Exact Coordinates • Nearest Hub: ${station.name} (${station.zone})`,
+        lat,
+        lon,
+        benchmark: false
+      };
+
+      state.selectedLocation = customLoc;
+
+      if (state.mapInstance) {
+        if (state.customPinMarker) {
+          state.mapInstance.removeLayer(state.customPinMarker);
+        }
+        state.customPinMarker = L.marker([lat, lon]).addTo(state.mapInstance)
+          .bindPopup(`<strong>${labelPrefix}</strong><br/>${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`)
+          .openPopup();
+        state.mapInstance.setView([lat, lon], Math.max(state.mapInstance.getZoom(), 11));
+      }
+
+      fetchLiveTelemetry(customLoc);
+      showToast(`Measuring live AQI at ${lat.toFixed(4)}°N, ${lon.toFixed(4)}°E`, 'success');
+    }
+
+    /**
+     * ============================================================================
+     * 8. PREDICTIVE FORECAST CHART & "WHAT-IF" SIMULATOR
+     * ============================================================================
+     */
+    function computeSimulationMultiplier() {
+      const trafficFactor = state.sim.traffic / 100;
+      const windFactor = 1 - (state.sim.windDelta * 0.022);
+      const dustFactor = 1 + (state.sim.dustDelta / 100) * 0.45;
+      const humidityFactor = 1 + (state.sim.humidityDelta / 100) * 0.25;
+      return Math.max(0.4, trafficFactor * windFactor * dustFactor * humidityFactor);
+    }
+
+    function updateForecastAndSimulator() {
+      const hourly = state.telemetry.aqHourly;
+      if (!hourly || !hourly.time) return;
+
+      const horizon = state.forecastHorizon;
+      const now = new Date();
+      let startIndex = 0;
+      for (let i = 0; i < hourly.time.length; i++) {
+        if (new Date(hourly.time[i]) >= new Date(now.getTime() - 3600 * 1000)) {
+          startIndex = i;
+          break;
+        }
+      }
+
+      const endIndex = Math.min(hourly.time.length, startIndex + horizon);
+      const labels = [];
+      const baselineAQI = [];
+      const simulatedAQI = [];
+      const pm25Series = [];
+
+      const simMult = computeSimulationMultiplier();
+      const isSimulated = Math.abs(simMult - 1.0) > 0.02;
+
+      for (let i = startIndex; i < endIndex; i++) {
+        const dt = new Date(hourly.time[i]);
+        labels.push(
+          horizon === 24
+            ? dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
+            : dt.toLocaleDateString('en-IN', { weekday: 'short', hour: '2-digit', hour12: true })
+        );
+
+        const p25 = hourly.pm2_5[i] || 0;
+        const p10 = hourly.pm10[i] || 0;
+        const no2 = hourly.nitrogen_dioxide[i] || 0;
+        const o3 = hourly.ozone[i] || 0;
+
+        const baseVal = state.aqiScale === 'CPCB'
+          ? computeIndianCPCB_AQI({ pm2_5: p25, pm10: p10, nitrogen_dioxide: no2, ozone: o3 }).aqi
+          : Math.round(hourly.us_aqi[i] || 0);
+
+        const hoursAhead = i - startIndex;
+        const ramp = Math.min(1, hoursAhead / 4);
+        const simVal = Math.min(500, Math.max(10, Math.round(baseVal * (1 + (simMult - 1) * ramp))));
+
+        baselineAQI.push(baseVal);
+        simulatedAQI.push(simVal);
+        pm25Series.push(Number(p25.toFixed(1)));
+      }
+
+      const peakBase = Math.max(...baselineAQI.slice(0, 7), 1);
+      const peakSim = Math.max(...simulatedAQI.slice(0, 7), 1);
+      const deltaPct = Math.round(((peakSim - peakBase) / peakBase) * 100);
+
+      document.getElementById('sim-predicted-aqi').textContent = peakSim;
+      const deltaBadge = document.getElementById('sim-delta-badge');
+      if (deltaPct > 0) {
+        deltaBadge.textContent = `+${deltaPct}% vs forecast`;
+        deltaBadge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500';
+      } else if (deltaPct < 0) {
+        deltaBadge.textContent = `${deltaPct}% vs forecast`;
+        deltaBadge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500';
+      } else {
+        deltaBadge.textContent = '0% vs forecast';
+        deltaBadge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300';
+      }
+
+      const simMeta = getAQIMetadata(peakSim, state.aqiScale);
+      const simCatLabel = document.getElementById('sim-category-label');
+      simCatLabel.textContent = simMeta.label;
+      simCatLabel.className = `text-xs font-bold px-2.5 py-1 rounded-lg border ${simMeta.badgeBg}`;
+
+      renderChart(labels, baselineAQI, simulatedAQI, pm25Series, isSimulated);
+    }
+
+    function renderChart(labels, baselineAQI, simulatedAQI, pm25Series, isSimulated) {
+      const ctx = document.getElementById('aqiForecastChart').getContext('2d');
+      const isDark = document.documentElement.classList.contains('dark');
+      const gridColor = isDark ? 'rgba(148, 163, 184, 0.1)' : 'rgba(148, 163, 184, 0.2)';
+      const textColor = isDark ? '#94a3b8' : '#64748b';
+
+      if (state.chartInstance) state.chartInstance.destroy();
+
+      const datasets = [
+        {
+          label: `Predicted ${state.aqiScale} AQI`,
+          data: baselineAQI,
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.12)',
+          borderWidth: 2.5,
+          fill: true,
+          tension: 0.35,
+          pointRadius: state.forecastHorizon === 24 ? 3 : 1
+        },
+        {
+          label: 'PM2.5 (µg/m³)',
+          data: pm25Series,
+          borderColor: '#a855f7',
+          borderDash: [4, 4],
+          borderWidth: 2,
+          fill: false,
+          tension: 0.35,
+          pointRadius: 0
+        }
+      ];
+
+      if (isSimulated) {
+        datasets.splice(1, 0, {
+          label: 'Simulated What-If AQI',
+          data: simulatedAQI,
+          borderColor: '#f59e0b',
+          backgroundColor: 'rgba(245, 158, 11, 0.1)',
+          borderWidth: 2.5,
+          fill: false,
+          tension: 0.35,
+          pointRadius: state.forecastHorizon === 24 ? 3 : 1
+        });
+      }
+
+      state.chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { labels: { color: textColor, font: { family: 'Inter', size: 11, weight: '600' }, usePointStyle: true } },
+            tooltip: {
+              backgroundColor: isDark ? '#0f172a' : '#ffffff',
+              titleColor: isDark ? '#f8fafc' : '#0f172a',
+              bodyColor: isDark ? '#cbd5e1' : '#334155',
+              borderColor: isDark ? '#334155' : '#cbd5e1',
+              borderWidth: 1,
+              padding: 10,
+              cornerRadius: 10
+            }
+          },
+          scales: {
+            x: { grid: { color: gridColor }, ticks: { color: textColor, font: { size: 10 }, maxTicksLimit: state.forecastHorizon === 24 ? 8 : 9 } },
+            y: { beginAtZero: true, grid: { color: gridColor }, ticks: { color: textColor, font: { size: 11 } } }
+          }
+        }
+      });
+    }
+
+    /**
+     * ============================================================================
+     * 9. CORRIDOR COMPARISON TABLE (COLABA -> DAHANU) & HEALTH ADVISORIES
+     * ============================================================================
+     */
+    async function loadCorridorComparisonTable() {
+      const benchmarks = CORRIDOR_LOCATIONS.filter(l => l.benchmark);
+      const tbody = document.getElementById('comparison-table-body');
+
+      try {
+        const lats = benchmarks.map(b => b.lat).join(',');
+        const lons = benchmarks.map(b => b.lon).join(',');
+
+        const [aqRes, wxRes] = await Promise.all([
+          fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&current=us_aqi,pm2_5,pm10,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide,ozone&timezone=Asia%2FKolkata`),
+          fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=wind_speed_10m&timezone=Asia%2FKolkata`)
+        ]);
+
+        const aqList = await aqRes.json();
+        const wxList = await wxRes.json();
+
+        const aqArray = Array.isArray(aqList) ? aqList : [aqList];
+        const wxArray = Array.isArray(wxList) ? wxList : [wxList];
+
+        tbody.innerHTML = benchmarks.map((loc, idx) => {
+          const curAQ = aqArray[idx]?.current || {};
+          const curWX = wxArray[idx]?.current || {};
+          const cpcb = computeIndianCPCB_AQI(curAQ);
+          const aqiVal = state.aqiScale === 'CPCB' ? cpcb.aqi : Math.round(curAQ.us_aqi || 0);
+          const meta = getAQIMetadata(aqiVal, state.aqiScale);
+          const isSelected = loc.id === state.selectedLocation.id;
+
+          return `
+            <tr onclick="selectLocationById('${loc.id}')" class="cursor-pointer transition hover:bg-slate-50 dark:hover:bg-slate-850 ${isSelected ? 'bg-sky-500/5 dark:bg-sky-500/10' : ''}">
+              <td class="py-2.5 px-3">
+                <div class="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <span>${loc.name}</span>
+                  ${isSelected ? '<span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>' : ''}
+                </div>
+                <div class="text-[11px] text-slate-400">${loc.zone}</div>
+              </td>
+              <td class="py-2.5 px-3 font-mono font-extrabold text-base" style="color: ${meta.color}">
+                ${aqiVal}
+              </td>
+              <td class="py-2.5 px-3">
+                <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold border ${meta.badgeBg}">
+                  ${meta.label}
+                </span>
+              </td>
+              <td class="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                ${curAQ.pm2_5?.toFixed(0) ?? '--'} / ${curAQ.pm10?.toFixed(0) ?? '--'} <span class="text-[10px] text-slate-400">µg/m³</span>
+              </td>
+              <td class="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                ${curWX.wind_speed_10m?.toFixed(1) ?? '--'} km/h
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-xs text-rose-500">Failed to sync corridor stations.</td></tr>`;
+      }
+    }
+
+    function renderHealthAdvisories(aqi, loc) {
+      const container = document.getElementById('advisory-cards');
+      const isPoor = aqi > 150;
+      const isModerate = aqi > 80 && aqi <= 150;
+
+      const items = [
+        {
+          icon: 'footprints',
+          color: isPoor ? 'text-rose-500 bg-rose-500/10' : 'text-emerald-500 bg-emerald-500/10',
+          title: 'Outdoor Exercise & Promenades',
+          text: isPoor
+            ? `Avoid intense outdoor cardio around ${loc.name}. Shift workouts indoors until Arabian Sea breeze improves dispersion.`
+            : isModerate
+              ? `Morning walks (6–8 AM) are favorable. Sensitive groups should pace prolonged exertion.`
+              : `Clean air quality for outdoor runs, cycling & beach walks in ${loc.name}.`
+        },
+        {
+          icon: 'shield-alert',
+          color: isPoor ? 'text-amber-500 bg-amber-500/10' : 'text-sky-500 bg-sky-500/10',
+          title: 'Commute & Highway Protection',
+          text: isPoor
+            ? 'Wear a snug N95/FFP2 mask along WEH, NH-48, SV Road, Tarapur MIDC, or metro construction corridors.'
+            : 'Keep vehicle AC on recirculation mode during peak Western/Eastern Express Highway congestion.'
+        },
+        {
+          icon: 'home',
+          color: 'text-indigo-500 bg-indigo-500/10',
+          title: 'Indoor Air & Ventilation',
+          text: isPoor
+            ? 'Keep windows closed during rush hours and operate HEPA air purifiers indoors.'
+            : 'Natural cross-ventilation is recommended during afternoon coastal sea-breeze hours (1 PM – 6 PM).'
+        }
+      ];
+
+      container.innerHTML = items.map(item => `
+        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800 flex items-start gap-3">
+          <div class="p-2 rounded-lg shrink-0 ${item.color}">
+            <i data-lucide="${item.icon}" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h4 class="text-xs font-bold text-slate-800 dark:text-slate-100">${item.title}</h4>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">${item.text}</p>
+          </div>
+        </div>
+      `).join('');
+      lucide.createIcons();
+    }
+
+    /**
+     * ============================================================================
+     * 10. SELECTORS, ZONE FILTERS, LIVE GEOCODING SEARCH & GPS
+     * ============================================================================
+     */
+    function initSelectors() {
+      const zoneSelect = document.getElementById('zone-select');
+      const subareaSelect = document.getElementById('subarea-select');
+
+      const zones = [...new Set(CORRIDOR_LOCATIONS.map(l => l.zone))];
+      zoneSelect.innerHTML = zones.map(z => `<option value="${z}">${z}</option>`).join('');
+
+      function populateSubareas(zoneName, preselectId = null) {
+        const filtered = CORRIDOR_LOCATIONS.filter(l => l.zone === zoneName);
+        subareaSelect.innerHTML = filtered.map(l => `<option value="${l.id}">${l.name}</option>`).join('');
+        if (preselectId) subareaSelect.value = preselectId;
+      }
+
+      populateSubareas(state.selectedLocation.zone, state.selectedLocation.id);
+
+      zoneSelect.addEventListener('change', () => {
+        const newZone = zoneSelect.value;
+        populateSubareas(newZone);
+        const firstInZone = CORRIDOR_LOCATIONS.find(l => l.zone === newZone);
+        if (firstInZone) selectLocationById(firstInZone.id);
+      });
+
+      subareaSelect.addEventListener('change', () => selectLocationById(subareaSelect.value));
+
+      // Zone Filter Pills
+      document.querySelectorAll('.zone-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const filter = btn.dataset.zoneFilter;
+          state.activeZoneFilter = filter;
+          document.querySelectorAll('.zone-pill').forEach(p => {
+            p.classList.remove('bg-sky-500', 'text-white', 'font-semibold');
+            p.classList.add('bg-slate-100', 'dark:bg-slate-800', 'font-medium');
+          });
+          btn.classList.add('bg-sky-500', 'text-white', 'font-semibold');
+          btn.classList.remove('bg-slate-100', 'dark:bg-slate-800', 'font-medium');
+
+          if (filter !== 'ALL') {
+            zoneSelect.value = filter;
+            populateSubareas(filter);
+            const firstInZone = CORRIDOR_LOCATIONS.find(l => l.zone === filter);
+            if (firstInZone) selectLocationById(firstInZone.id);
+          }
+        });
+      });
+    }
+
+    function selectLocationById(id) {
+      const found = CORRIDOR_LOCATIONS.find(l => l.id === id);
+      if (!found) return;
+
+      state.selectedLocation = found;
+
+      const zoneSelect = document.getElementById('zone-select');
+      const subareaSelect = document.getElementById('subarea-select');
+      if (zoneSelect.value !== found.zone) {
+        zoneSelect.value = found.zone;
+        const filtered = CORRIDOR_LOCATIONS.filter(l => l.zone === found.zone);
+        subareaSelect.innerHTML = filtered.map(l => `<option value="${l.id}">${l.name}</option>`).join('');
+      }
+      subareaSelect.value = found.id;
+
+      document.querySelectorAll('.quick-pill').forEach(btn => {
+        if (btn.dataset.quickId === found.id) {
+          btn.classList.add('bg-sky-500', 'text-white');
+          btn.classList.remove('bg-slate-100', 'dark:bg-slate-800');
+        } else {
+          btn.classList.remove('bg-sky-500', 'text-white');
+          btn.classList.add('bg-slate-100', 'dark:bg-slate-800');
+        }
+      });
+
+      if (state.mapInstance) {
+        state.mapInstance.setView([found.lat, found.lon], 12);
+      }
+
+      fetchLiveTelemetry(found);
+      loadCorridorComparisonTable();
+    }
+
+    function initSearchBarWithLiveGeocoding() {
+      const input = document.getElementById('location-search');
+      const dropdown = document.getElementById('search-results-dropdown');
+
+      input.addEventListener('input', () => {
+        const q = input.value.trim();
+        if (!q) {
+          dropdown.classList.add('hidden');
+          return;
+        }
+
+        const qLower = q.toLowerCase();
+        const localMatches = CORRIDOR_LOCATIONS.filter(l =>
+          l.name.toLowerCase().includes(qLower) ||
+          l.zone.toLowerCase().includes(qLower) ||
+          l.landmarks.toLowerCase().includes(qLower)
+        ).slice(0, 8);
+
+        let html = localMatches.map(m => `
+          <button type="button" data-loc-id="${m.id}" class="w-full text-left px-4 py-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition flex items-center justify-between gap-2">
+            <div>
+              <div class="text-xs font-bold text-slate-800 dark:text-slate-100">${m.name}</div>
+              <div class="text-[11px] text-slate-400 truncate max-w-[230px]">${m.landmarks}</div>
+            </div>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-500 shrink-0">${m.zone.split(' ')[0]}</span>
+          </button>
+        `).join('');
+
+        html += `
+          <button type="button" id="btn-live-geocode-query" data-query="${q.replace(/"/g, '&quot;')}" class="w-full text-left px-4 py-2.5 bg-sky-500/5 hover:bg-sky-500/15 transition flex items-center gap-2 text-xs font-semibold text-sky-500">
+            <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
+            <span>Search "${q}" via Live Geocoding API...</span>
+          </button>
+        `;
+
+        dropdown.innerHTML = html;
+        dropdown.classList.remove('hidden');
+        lucide.createIcons();
+      });
+
+      dropdown.addEventListener('click', async (e) => {
+        const localBtn = e.target.closest('button[data-loc-id]');
+        if (localBtn) {
+          selectLocationById(localBtn.dataset.locId);
+          input.value = '';
+          dropdown.classList.add('hidden');
+          return;
+        }
+
+        const geoBtn = e.target.closest('#btn-live-geocode-query');
+        if (geoBtn) {
+          const query = geoBtn.dataset.query;
+          geoBtn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Resolving coordinates for "${query}"...</span>`;
+          lucide.createIcons();
+
+          try {
+            const t0 = performance.now();
+            const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`);
+            const geoLatency = Math.round(performance.now() - t0);
+            const data = await res.json();
+            document.getElementById('api-badge-geo').textContent = `200 OK • ${geoLatency}ms`;
+
+            const results = (data.results || []).filter(r => r.country_code === 'IN');
+            if (results.length === 0) {
+              showToast(`No Indian location found for "${query}". Try a nearby station or click the map.`, 'warning');
+            } else {
+              const best = results[0];
+              measureCustomCoordinates(Number(best.latitude.toFixed(4)), Number(best.longitude.toFixed(4)), `${best.name}${best.admin2 ? ', ' + best.admin2 : ''}`);
+            }
+          } catch (err) {
+            showToast('Geocoding lookup failed. Try clicking directly on the map.', 'error');
+          }
+          input.value = '';
+          dropdown.classList.add('hidden');
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+          dropdown.classList.add('hidden');
+        }
+      });
+    }
+
+    function useMyGPSLocation() {
+      if (!navigator.geolocation) {
+        showToast('Geolocation not supported by this browser. Enter coordinates manually.', 'error');
+        return;
+      }
+
+      const btn = document.getElementById('btn-gps-location');
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Locating...</span>`;
+      lucide.createIcons();
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const { latitude, longitude } = pos.coords;
+          measureCustomCoordinates(Number(latitude.toFixed(4)), Number(longitude.toFixed(4)), 'My GPS Location');
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="locate-fixed" class="w-4 h-4"></i><span>Use My GPS</span>`;
+          lucide.createIcons();
+        },
+        () => {
+          showToast('GPS permission denied or blocked. Opening manual coordinate entry...', 'warning');
+          document.getElementById('coords-modal').classList.remove('hidden');
+          btn.disabled = false;
+          btn.innerHTML = `<i data-lucide="locate-fixed" class="w-4 h-4"></i><span>Use My GPS</span>`;
+          lucide.createIcons();
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    /**
+     * ============================================================================
+     * 11. DOM INITIALIZATION
+     * ============================================================================
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      initSelectors();
+      initSearchBarWithLiveGeocoding();
+      initCorridorMap();
+
+      // API Inspector Drawer Toggle
+      const apiDrawer = document.getElementById('api-inspector-drawer');
+      const btnToggleApi = document.getElementById('btn-toggle-api-inspector');
+      if (btnToggleApi) {
+        btnToggleApi.addEventListener('click', () => {
+          apiDrawer.classList.toggle('hidden');
+        });
+      }
+      document.getElementById('btn-close-api-inspector').addEventListener('click', () => {
+        apiDrawer.classList.add('hidden');
+      });
+
+      // Mumbai Real Map quick-jump button in header
+      const btnRealMap = document.getElementById('btn-mumbai-real-map');
+      if (btnRealMap) {
+        btnRealMap.addEventListener('click', () => {
+          const mapEl = document.getElementById('corridor-map');
+          if (mapEl) {
+            mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+          if (state.mapInstance) {
+            setTimeout(() => {
+              state.mapInstance.invalidateSize();
+              state.mapInstance.setView([19.0760, 72.8777], 11);
+            }, 350);
+          }
+        });
+      }
+
+      // Quick Jump Pills
+      document.querySelectorAll('.quick-pill').forEach(btn => {
+        btn.addEventListener('click', () => selectLocationById(btn.dataset.quickId));
+      });
+
+      // GPS & Manual Coordinates Modal
+      document.getElementById('btn-gps-location').addEventListener('click', useMyGPSLocation);
+      document.getElementById('btn-open-coords').addEventListener('click', () => {
+        document.getElementById('manual-lat-input').value = state.selectedLocation.lat;
+        document.getElementById('manual-lon-input').value = state.selectedLocation.lon;
+        document.getElementById('coords-modal').classList.remove('hidden');
+      });
+      document.getElementById('close-coords-modal').addEventListener('click', () => document.getElementById('coords-modal').classList.add('hidden'));
+      document.getElementById('cancel-coords-modal').addEventListener('click', () => document.getElementById('coords-modal').classList.add('hidden'));
+      document.getElementById('apply-manual-coords').addEventListener('click', () => {
+        const lat = parseFloat(document.getElementById('manual-lat-input').value);
+        const lon = parseFloat(document.getElementById('manual-lon-input').value);
+        if (isNaN(lat) || isNaN(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+          showToast('Please enter valid latitude and longitude values.', 'error');
+          return;
+        }
+        document.getElementById('coords-modal').classList.add('hidden');
+        measureCustomCoordinates(Number(lat.toFixed(4)), Number(lon.toFixed(4)), 'Custom Coordinates');
+      });
+
+      // Zoom Full Corridor Button
+      document.getElementById('btn-fit-corridor').addEventListener('click', () => {
+        if (state.mapInstance) {
+          state.mapInstance.fitBounds([[18.89, 72.72], [20.12, 73.00]]);
+        }
+      });
+
+      // AQI Scale Toggle
+      const btnCPCB = document.getElementById('btn-scale-cpcb');
+      const btnUS = document.getElementById('btn-scale-us');
+      btnCPCB.addEventListener('click', () => {
+        state.aqiScale = 'CPCB';
+        btnCPCB.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-sky-500 text-white shadow-sm';
+        btnUS.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+        renderDashboard();
+        loadCorridorComparisonTable();
+      });
+      btnUS.addEventListener('click', () => {
+        state.aqiScale = 'US';
+        btnUS.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-sky-500 text-white shadow-sm';
+        btnCPCB.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+        renderDashboard();
+        loadCorridorComparisonTable();
+      });
+
+      // Forecast Horizon Toggle
+      const btn24 = document.getElementById('btn-horizon-24');
+      const btn72 = document.getElementById('btn-horizon-72');
+      btn24.addEventListener('click', () => {
+        state.forecastHorizon = 24;
+        document.getElementById('chart-title').textContent = '24-Hour AQI & Particulate Prediction';
+        btn24.className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-sky-500 text-white transition';
+        btn72.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+        updateForecastAndSimulator();
+      });
+      btn72.addEventListener('click', () => {
+        state.forecastHorizon = 72;
+        document.getElementById('chart-title').textContent = '72-Hour Extended AQI Trajectory';
+        btn72.className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-sky-500 text-white transition';
+        btn24.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition';
+        updateForecastAndSimulator();
+      });
+
+      // Simulator Sliders
+      const simTraffic = document.getElementById('sim-traffic');
+      const simWind = document.getElementById('sim-wind');
+      const simDust = document.getElementById('sim-dust');
+      const simHumidity = document.getElementById('sim-humidity');
+
+      simTraffic.addEventListener('input', () => {
+        state.sim.traffic = parseInt(simTraffic.value, 10);
+        const label = state.sim.traffic > 120 ? 'Heavy Jam' : state.sim.traffic < 90 ? 'Light' : 'Normal';
+        document.getElementById('sim-traffic-val').textContent = `${state.sim.traffic}% (${label})`;
+        updateForecastAndSimulator();
+      });
+      simWind.addEventListener('input', () => {
+        state.sim.windDelta = parseInt(simWind.value, 10);
+        document.getElementById('sim-wind-val').textContent = `${state.sim.windDelta > 0 ? '+' : ''}${state.sim.windDelta} km/h`;
+        updateForecastAndSimulator();
+      });
+      simDust.addEventListener('input', () => {
+        state.sim.dustDelta = parseInt(simDust.value, 10);
+        document.getElementById('sim-dust-val').textContent = `${state.sim.dustDelta > 0 ? '+' : ''}${state.sim.dustDelta}%`;
+        updateForecastAndSimulator();
+      });
+      simHumidity.addEventListener('input', () => {
+        state.sim.humidityDelta = parseInt(simHumidity.value, 10);
+        document.getElementById('sim-humidity-val').textContent = `${state.sim.humidityDelta > 0 ? '+' : ''}${state.sim.humidityDelta}%`;
+        updateForecastAndSimulator();
+      });
+
+      document.getElementById('btn-reset-sim').addEventListener('click', () => {
+        state.sim = { traffic: 100, windDelta: 0, dustDelta: 0, humidityDelta: 0 };
+        simTraffic.value = 100; simWind.value = 0; simDust.value = 0; simHumidity.value = 0;
+        document.getElementById('sim-traffic-val').textContent = '100% (Normal)';
+        document.getElementById('sim-wind-val').textContent = '0 km/h (Live)';
+        document.getElementById('sim-dust-val').textContent = '0% (Baseline)';
+        document.getElementById('sim-humidity-val').textContent = '0% (Baseline)';
+        updateForecastAndSimulator();
+      });
+
+      // Refresh & Theme
+      document.getElementById('btn-refresh').addEventListener('click', () => {
+        fetchLiveTelemetry(state.selectedLocation);
+        loadCorridorComparisonTable();
+      });
+      document.getElementById('error-retry-btn').addEventListener('click', () => fetchLiveTelemetry(state.selectedLocation));
+      document.getElementById('btn-refresh-comparison').addEventListener('click', () => {
+        loadCorridorComparisonTable();
+        showToast('Synced all corridor benchmark nodes from Colaba to Dahanu.', 'success');
+      });
+      document.getElementById('btn-theme').addEventListener('click', () => {
+        document.documentElement.classList.toggle('dark');
+        updateForecastAndSimulator();
+      });
+
+      // Boot immediately on Santacruz West
+      selectLocationById('santacruz-west');
+    });
+  </script>
+</body>
+</html>
